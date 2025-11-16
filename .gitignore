@@ -1,0 +1,117 @@
+# Environment files
+.env
+.env.local
+.env.*.local
+
+# Secrets and keys
+*.key
+*.pem
+*.crt
+*.csr
+*.p12
+*.pfx
+pki/
+keys/
+certs/
+secrets/
+
+# Client configurations (contain sensitive data)
+clients/*.ovpn
+clients/*.conf
+clients/*.mobileconfig
+
+# Logs
+logs/
+*.log
+*.log.*
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# Database
+*.db
+*.sqlite
+*.sqlite3
+data/
+
+# Backups
+backups/
+*.backup
+*.bak
+
+# Docker volumes
+volumes/
+
+# Node modules
+node_modules/
+npm-debug.log*
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+venv/
+ENV/
+env/
+pip-log.txt
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+.DS_Store
+
+# Terraform
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+.terraform.lock.hcl
+
+# Temporary files
+tmp/
+temp/
+*.tmp
+*.temp
+
+# Coverage and testing
+coverage/
+.nyc_output/
+htmlcov/
+.pytest_cache/
+.coverage
+
+# OS files
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+$RECYCLE.BIN/
+
+# Build artifacts
+dist/
+build/
+*.egg-info/
+
+# Monitoring data
+prometheus/data/
+grafana/data/
+elasticsearch/data/
+
+# Certificate requests
+*.csr
+
+# Private configuration
+config/local.yml
+config/secrets.yml
+
+# Generated client files
+generated/
+
+# Lock files (except package-lock.json for consistency)
+yarn.lock
+poetry.lock
+Pipfile.lock

@@ -1,0 +1,196 @@
+version: '3.8'
+
+services:
+  # OpenVPN Server
+  openvpn:
+    build: ./openvpn
+    image: synthoraai/openvpn:latest
+    container_name: synthoraai-openvpn
+    restart: unless-stopped
+    ports:
+      - "1194:1194/udp"
+      - "1194:1194/tcp"
+    cap_add:
+      - NET_ADMIN
+    devices:
+      - /dev/net/tun
+    volumes:
+      - ./openvpn/config:/etc/openvpn
+      - ./pki:/etc/openvpn/pki
+      - ./logs/openvpn:/var/log/openvpn
+    environment:
+      - OPENVPN_PORT=${OPENVPN_PORT:-1194}
+      - OPENVPN_PROTOCOL=${OPENVPN_PROTOCOL:-udp}
+      - OPENVPN_CIPHER=${OPENVPN_CIPHER:-AES-256-GCM}
+      - VPN_NETWORK=${VPN_NETWORK_OPENVPN:-10.8.0.0/24}
+      - DNS_PRIMARY=${DNS_PRIMARY:-1.1.1.1}
+      - DNS_SECONDARY=${DNS_SECONDARY:-8.8.8.8}
+      - SYNTHORAAI_BACKEND_URL=${SYNTHORAAI_BACKEND_URL}
+    networks:
+      - vpn-network
+    depends_on:
+      - mongodb
+      - redis
+
+  # WireGuard Server
+  wireguard:
+    build: ./wireguard
+    image: synthoraai/wireguard:latest
+    container_name: synthoraai-wireguard
+    restart: unless-stopped
+    ports:
+      - "51820:51820/udp"
+    cap_add:
+      - NET_ADMIN
+      - SYS_MODULE
+    sysctls:
+      - net.ipv4.conf.all.src_valid_mark=1
+      - net.ipv4.ip_forward=1
+    volumes:
+      - ./wireguard/config:/etc/wireguard
+      - ./logs/wireguard:/var/log/wireguard
+      - /lib/modules:/lib/modules:ro
+    environment:
+      - WIREGUARD_PORT=${WIREGUARD_PORT:-51820}
+      - VPN_NETWORK=${VPN_NETWORK_WIREGUARD:-10.9.0.0/24}
+      - WIREGUARD_MTU=${WIREGUARD_MTU:-1420}
+      - DNS_PRIMARY=${DNS_PRIMARY:-1.1.1.1}
+    networks:
+      - vpn-network
+    depends_on:
+      - mongodb
+      - redis
+
+  # IPsec Server (strongSwan)
+  ipsec:
+    build: ./ipsec
+    image: synthoraai/ipsec:latest
+    container_name: synthoraai-ipsec
+    restart: unless-stopped
+    ports:
+      - "500:500/udp"
+      - "4500:4500/udp"
+    cap_add:
+      - NET_ADMIN
+    devices:
+      - /dev/net/tun
+    volumes:
+      - ./ipsec/config:/etc/ipsec.d
+      - ./pki:/etc/ipsec.d/pki
+      - ./logs/ipsec:/var/log/ipsec
+    environment:
+      - VPN_NETWORK=${VPN_NETWORK_IPSEC:-10.10.0.0/24}
+      - IPSEC_CIPHER=${IPSEC_CIPHER:-aes256gcm16}
+    networks:
+      - vpn-network
+    depends_on:
+      - mongodb
+      - redis
+
+  # API Gateway & Management Server
+  api-gateway:
+    build: ./src
+    image: synthoraai/vpn-api:latest
+    container_name: synthoraai-vpn-api
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./src:/app
+      - ./logs/api:/app/logs
+      - ./pki:/app/pki:ro
+    environment:
+      - NODE_ENV=${NODE_ENV:-production}
+      - PORT=8080
+      - MONGODB_URI=${MONGODB_URI}
+      - REDIS_URI=redis://redis:6379
+      - SYNTHORAAI_BACKEND_URL=${SYNTHORAAI_BACKEND_URL}
+      - SYNTHORAAI_FRONTEND_URL=${SYNTHORAAI_FRONTEND_URL}
+      - SYNTHORAAI_API_KEY=${SYNTHORAAI_API_KEY}
+      - LOG_LEVEL=${LOG_LEVEL:-info}
+      - ENABLE_MFA=${ENABLE_MFA:-true}
+      - JWT_SECRET=${JWT_SECRET:-change_this_secret}
+    networks:
+      - vpn-network
+    depends_on:
+      - mongodb
+      - redis
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8080/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  # MongoDB for user management and logging
+  mongodb:
+    image: mongo:7.0
+    container_name: synthoraai-mongodb
+    restart: unless-stopped
+    ports:
+      - "27017:27017"
+    volumes:
+      - mongodb-data:/data/db
+      - ./backups/mongodb:/backups
+    environment:
+      - MONGO_INITDB_ROOT_USERNAME=${DB_USER:-vpnadmin}
+      - MONGO_INITDB_ROOT_PASSWORD=${DB_PASSWORD:-change_me_please}
+      - MONGO_INITDB_DATABASE=${DB_NAME:-vpn-users}
+    networks:
+      - vpn-network
+    healthcheck:
+      test: echo 'db.runCommand("ping").ok' | mongosh localhost:27017/test --quiet
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Redis for session management and caching
+  redis:
+    image: redis:7-alpine
+    container_name: synthoraai-redis
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis-data:/data
+    command: redis-server --appendonly yes --requirepass ${REDIS_PASSWORD:-}
+    networks:
+      - vpn-network
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  # Nginx reverse proxy and load balancer
+  nginx:
+    image: nginx:alpine
+    container_name: synthoraai-nginx
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./nginx/ssl:/etc/nginx/ssl:ro
+      - ./nginx/html:/usr/share/nginx/html:ro
+      - ./logs/nginx:/var/log/nginx
+    networks:
+      - vpn-network
+    depends_on:
+      - api-gateway
+      - openvpn
+      - wireguard
+      - ipsec
+
+networks:
+  vpn-network:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.20.0.0/16
+
+volumes:
+  mongodb-data:
+    driver: local
+  redis-data:
+    driver: local
